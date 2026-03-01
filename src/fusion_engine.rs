@@ -1,5 +1,6 @@
 use crate::common::{SourceFormat, TableType};
 use crate::error::DscribeError;
+use arrow::array::RecordBatch;
 use aws_config::BehaviorVersion;
 use aws_credential_types::provider::ProvideCredentials;
 use datafusion::datasource::file_format::{
@@ -87,6 +88,11 @@ impl DataFusionEngine {
 
         self.ctx.register_table(table_name, Arc::new(table))?;
         Ok(())
+    }
+
+    pub async fn run_query(self, query: &str) -> Result<Vec<RecordBatch>, DscribeError> {
+        let df = self.ctx.sql(query).await?;
+        Ok(df.collect().await?)
     }
 }
 
