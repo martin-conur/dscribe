@@ -5,11 +5,21 @@ pub enum TableType {
 
 #[derive(Debug)]
 pub struct S3Config {
-    pub datasource_type: String,
     pub bucket: String,
     pub prefix: String,
     pub region: String,
     pub anonymous: bool,
+}
+
+impl S3Config {
+    pub fn new(bucket: &str, prefix: &str, region: &str, anonymous: bool) -> S3Config {
+        S3Config {
+            bucket: bucket.into(),
+            prefix: prefix.into(),
+            region: region.into(),
+            anonymous,
+        }
+    }
 }
 
 pub enum SourceFormat {

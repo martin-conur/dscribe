@@ -1,5 +1,7 @@
 use crate::common::{S3Config, SourceFormat, TableType};
 use crate::error::DscribeError;
+use aws_config::BehaviorVersion;
+use aws_credential_types::provider::ProvideCredentials;
 use datafusion::datasource::file_format::{
     csv::CsvFormat, json::JsonFormat, parquet::ParquetFormat, FileFormat,
 };
@@ -44,8 +46,36 @@ impl DataFusionEngine {
                 self.ctx.register_object_store(&url, Arc::new(local_fs));
                 format!("file://local_data/{filename}")
             }
-            // TODO: implement S3. I want to fast-foward with local only for now
-            TableType::S3(_config) => unreachable!(),
+            TableType::S3(config) => {
+                let mut s3_builder = AmazonS3Builder::new()
+                    .with_bucket_name(&config.bucket)
+                    .with_region(&config.region);
+
+                if config.anonymous {
+                    s3_builder = s3_builder.with_skip_signature(true);
+                } else {
+                    let aws_config = aws_config::defaults(BehaviorVersion::latest())
+                        .region(aws_config::Region::new(config.region.clone()))
+                        .load()
+                        .await;
+
+                    let credentials = aws_config
+                        .credentials_provider()
+                        .ok_or(DscribeError::AwsCredentialProviderError)?;
+
+                    let creds = credentials.provide_credentials().await?;
+
+                    s3_builder = s3_builder
+                        .with_access_key_id(creds.access_key_id())
+                        .with_secret_access_key(creds.secret_access_key());
+                }
+                let s3 = s3_builder.build()?;
+
+                let path = format!("s3://{}", &config.bucket);
+                let s3_path = Url::parse(&path)?;
+                self.ctx.register_object_store(&s3_path, Arc::new(s3));
+                format!("s3://{}/{}", &config.bucket, &config.prefix)
+            }
         };
         let options = ListingOptions::new(df_format);
         let table = ListingTable::try_new(
@@ -62,12 +92,12 @@ impl DataFusionEngine {
 
 #[cfg(test)]
 mod tests {
-    use crate::common::TableType;
+    use crate::common::{S3Config, TableType};
     use crate::fusion_engine::DataFusionEngine;
     use tokio;
 
     #[tokio::test]
-    async fn load_table() {
+    async fn load_local_table() {
         let path_config = TableType::Local {
             root: "data_examples".to_string(),
             filename: "onlinefoods.csv".to_string(),
@@ -80,6 +110,18 @@ mod tests {
                 &path_config,
                 &crate::common::SourceFormat::Csv,
             )
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn load_s3_table() {
+        let s3_config = S3Config::new("noaa-ghcn-pds", "csv/by-year", "us-east-1", true);
+        let s3_table_path = TableType::S3(s3_config);
+
+        let engine = DataFusionEngine::new().await.unwrap();
+        engine
+            .register_table("weather", &s3_table_path, &crate::common::SourceFormat::Csv)
             .await
             .unwrap();
     }
