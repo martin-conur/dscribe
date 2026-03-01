@@ -1,4 +1,4 @@
-use crate::common::{S3Config, SourceFormat, TableType};
+use crate::common::{SourceFormat, TableType};
 use crate::error::DscribeError;
 use aws_config::BehaviorVersion;
 use aws_credential_types::provider::ProvideCredentials;
