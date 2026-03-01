@@ -38,11 +38,11 @@ impl DataFusionEngine {
 
         // match tabletype to get the correct path(local, s3, [other clouds in the future?])
         let path = match path_config {
-            TableType::Local(path) => {
-                let local_fs = LocalFileSystem::new_with_prefix(path)?;
+            TableType::Local { root, filename } => {
+                let local_fs = LocalFileSystem::new_with_prefix(root)?;
                 let url = Url::parse("file://local_data/")?;
                 self.ctx.register_object_store(&url, Arc::new(local_fs));
-                format!("format://local_data/{path}")
+                format!("file://local_data/{filename}")
             }
             // TODO: implement S3. I want to fast-foward with local only for now
             TableType::S3(_config) => unreachable!(),
@@ -68,7 +68,11 @@ mod tests {
 
     #[tokio::test]
     async fn load_table() {
-        let path_config = TableType::Local("../data_examples/onlinefoods.csv".to_string());
+        let path_config = TableType::Local {
+            root: "data_examples".to_string(),
+            filename: "onlinefoods.csv".to_string(),
+        };
+
         let engine = DataFusionEngine::new().await.unwrap();
         engine
             .register_table(

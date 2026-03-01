@@ -1,5 +1,5 @@
 pub enum TableType {
-    Local(String),
+    Local { root: String, filename: String },
     S3(S3Config),
 }
 
