@@ -28,6 +28,7 @@ thiserror = "2.0.18"
 clap = "4.5.56"
 async-trait = "0.1.89"
 tokio = "1.49.0"
+futures = "0.3.32"
 
 
 [dev-dependencies]

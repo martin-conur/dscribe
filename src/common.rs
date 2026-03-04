@@ -9,15 +9,23 @@ pub struct S3Config {
     pub prefix: String,
     pub region: String,
     pub anonymous: bool,
+    pub collect_stats: Option<bool>,
 }
 
 impl S3Config {
-    pub fn new(bucket: &str, prefix: &str, region: &str, anonymous: bool) -> S3Config {
+    pub fn new(
+        bucket: &str,
+        prefix: &str,
+        region: &str,
+        anonymous: bool,
+        collect_stats: Option<bool>,
+    ) -> S3Config {
         S3Config {
             bucket: bucket.into(),
             prefix: prefix.into(),
             region: region.into(),
             anonymous,
+            collect_stats,
         }
     }
 }

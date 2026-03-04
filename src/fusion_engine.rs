@@ -3,6 +3,7 @@ use crate::error::DscribeError;
 use arrow::array::RecordBatch;
 use aws_config::BehaviorVersion;
 use aws_credential_types::provider::ProvideCredentials;
+use datafusion::common::DFSchema;
 use datafusion::datasource::file_format::{
     csv::CsvFormat, json::JsonFormat, parquet::ParquetFormat, FileFormat,
 };
@@ -37,6 +38,18 @@ impl DataFusionEngine {
             SourceFormat::Csv => Arc::new(CsvFormat::default()),
             SourceFormat::Tsv => Arc::new(CsvFormat::default().with_delimiter(9)),
             SourceFormat::Json => Arc::new(JsonFormat::default()),
+        };
+
+        let options: ListingOptions = match path_config {
+            TableType::Local { root, filename } => ListingOptions::new(df_format),
+            TableType::S3(config) => {
+                if let Some(collect_stat) = config.collect_stats {
+                    ListingOptions::new(df_format).with_collect_stat(collect_stat)
+                } else {
+                    // If no collect_stats (None) then false as default
+                    ListingOptions::new(df_format).with_collect_stat(false)
+                }
+            }
         };
 
         // match tabletype to get the correct path(local, s3, [other clouds in the future?])
@@ -78,7 +91,6 @@ impl DataFusionEngine {
                 format!("s3://{}/{}", &config.bucket, &config.prefix)
             }
         };
-        let options = ListingOptions::new(df_format);
         let table = ListingTable::try_new(
             ListingTableConfig::new(ListingTableUrl::parse(path)?)
                 .with_listing_options(options)
@@ -122,7 +134,13 @@ mod tests {
 
     #[tokio::test]
     async fn load_s3_table() {
-        let s3_config = S3Config::new("noaa-ghcn-pds", "csv/by-year", "us-east-1", true);
+        let s3_config = S3Config::new(
+            "noaa-ghcn-pds",
+            "csv/by-year",
+            "us-east-1",
+            true,
+            Some(false),
+        );
         let s3_table_path = TableType::S3(s3_config);
 
         let engine = DataFusionEngine::new().await.unwrap();
@@ -130,5 +148,97 @@ mod tests {
             .register_table("weather", &s3_table_path, &crate::common::SourceFormat::Csv)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn debug_s3_listing() {
+        use futures::stream::StreamExt;
+        use futures::TryStreamExt;
+        use object_store::aws::AmazonS3Builder;
+        use object_store::ObjectStore;
+
+        let s3 = AmazonS3Builder::new()
+            .with_bucket_name("noaa-ghcn-pds")
+            .with_region("us-east-1")
+            .with_skip_signature(true)
+            .build()
+            .unwrap();
+
+        let prefix = object_store::path::Path::from("csv/by_year");
+        let files: Vec<_> = s3.list(Some(&prefix)).take(5).try_collect().await.unwrap();
+
+        for f in &files {
+            eprintln!("file: {} size: {}", f.location, f.size);
+        }
+        assert!(!files.is_empty());
+    }
+
+    #[tokio::test]
+    async fn debug_s3_head() {
+        use object_store::aws::AmazonS3Builder;
+        use object_store::path::Path;
+        use object_store::ObjectStore;
+
+        let s3 = AmazonS3Builder::new()
+            .with_bucket_name("noaa-ghcn-pds")
+            .with_region("us-east-1")
+            .with_skip_signature(true)
+            .build()
+            .unwrap();
+
+        let path = Path::from("csv/by_year/2024.csv");
+        match s3.head(&path).await {
+            Ok(meta) => eprintln!("found: {} size: {}", meta.location, meta.size),
+            Err(e) => eprintln!("error: {e:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn query_local_table() {
+        let path_config = TableType::Local {
+            root: "data_examples".to_string(),
+            filename: "onlinefoods.csv".to_string(),
+        };
+
+        let engine = DataFusionEngine::new().await.unwrap();
+        engine
+            .register_table(
+                "online_foods",
+                &path_config,
+                &crate::common::SourceFormat::Csv,
+            )
+            .await
+            .unwrap();
+        let result = engine
+            .run_query("SELECT * FROM online_foods LIMIT 10;")
+            .await
+            .unwrap();
+
+        assert_eq!(result.get(0).unwrap().num_rows(), 10)
+    }
+
+    #[tokio::test]
+    async fn query_s3_table() {
+        let s3_config = S3Config::new(
+            "noaa-ghcn-pds",
+            "csv/by_year",
+            "us-east-1",
+            true,
+            Some(false),
+        );
+        let s3_table_path = TableType::S3(s3_config);
+
+        let engine = DataFusionEngine::new().await.unwrap();
+        engine
+            .register_table("weather", &s3_table_path, &crate::common::SourceFormat::Csv)
+            .await
+            .unwrap();
+        let result = engine
+            .run_query("SELECT * FROM weather LIMIT 10;")
+            .await
+            .unwrap();
+
+        assert_eq!(result.get(0).unwrap().num_rows(), 10);
+        assert_eq!(result.get(0).unwrap().num_columns(), 8);
     }
 }
